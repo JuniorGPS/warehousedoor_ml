@@ -40,41 +40,63 @@ for filename in os.listdir(FACES_DIR):
         if img is not None:
             emb = get_embedding(img)
             if emb is not None:
+                # This logic uses the FILENAME as the person's name
+                # "Beam.jpg" -> "Beam"
                 known_faces[os.path.splitext(filename)[0].capitalize()] = emb
                 print(f"✅ Loaded: {filename}")
     except:
         pass
 
 print(f"System Ready. Loaded {len(known_faces)} faces.")
+print("------------------------------------------------")
 
-# --- MAIN LOOP (EMERGENCY MODE) ---
-print("--- STARTING CAMERA (BYPASS MODE) ---")
-
+# --- MAIN LOOP ---
 while True:
-    start_time = time.time()
+    print("\n--- NEW SCAN CYCLE ---")
     
-    # 1. TAKE PHOTO (System Command - Bypasses Broken Python Libs)
-    # Takes ~0.2 seconds
-    os.system("rpicam-still -o snap_temp.jpg -t 1 --width 640 --height 480 -n --immediate")
+    # 1. COUNTDOWN
+    for i in range(5, 0, -1):
+        print(f" >> SCANNING IN: {i}")
+        time.sleep(1)
     
-    # 2. READ IMAGE
-    frame = cv2.imread("snap_temp.jpg")
+    print("📸 SNAPPING PHOTO...")
+
+    # 2. CLEANUP OLD FILE
+    if os.path.exists("snap_temp.jpg"):
+        os.remove("snap_temp.jpg")
+
+    # 3. TAKE PHOTO
+    os.system("rpicam-still -o snap_temp.jpg -t 1 --width 640 --height 480 --nopreview")
+    
+    # 4. WAIT FOR FILE
+    wait_count = 0
+    while not os.path.exists("snap_temp.jpg"):
+        time.sleep(0.05)
+        wait_count += 1
+        if wait_count > 40: break # Wait max 2 seconds
+
+    # 5. READ IMAGE
+    if os.path.exists("snap_temp.jpg"):
+        frame = cv2.imread("snap_temp.jpg")
+    else:
+        print("⚠️ Camera Error: No photo taken.")
+        continue
     
     if frame is None:
-        print("⚠️ Camera busy, retrying...")
-        time.sleep(0.1)
+        print("⚠️ Error: Could not read image.")
         continue
 
-    # 3. DETECT
+    # 6. DETECT & IDENTIFY
     height, width, _ = frame.shape
     detector.setInputSize((width, height))
     _, faces = detector.detect(frame)
 
-    if faces is not None:
+    print("🔎 RESULT:")
+    if faces is None:
+        print("   [FAILED] No face detected.")
+    else:
         for face in faces:
-            box = face[0:4].astype(int)
-            
-            # Recognition
+            # Recognize
             aligned_face = recognizer.alignCrop(frame, face)
             feature = recognizer.feature(aligned_face)
             
@@ -87,26 +109,25 @@ while True:
                     best_score = score
                     best_name = name
             
-            # Draw
+            # Print Result
             if best_score > MATCH_THRESHOLD:
-                color = (0, 255, 0) # Green
-                label = f"{best_name} ({int(best_score*100)}%)"
+                print(f"   ✅ ACCESS GRANTED: {best_name} ({int(best_score*100)}%)")
+                
+                # Visuals (Green Box)
+                box = face[0:4].astype(int)
+                cv2.rectangle(frame, (box[0], box[1]), (box[0]+box[2], box[1]+box[3]), (0, 255, 0), 2)
+                cv2.putText(frame, best_name, (box[0], box[1]-10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
             else:
-                color = (0, 0, 255) # Red
-                label = "Unknown"
-            
-            cv2.rectangle(frame, (box[0], box[1]), (box[0]+box[2], box[1]+box[3]), color, 2)
-            cv2.putText(frame, label, (box[0], box[1]-10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
-            print(f"Found: {label}")
+                print(f"   ❌ ACCESS DENIED: Unknown Person ({int(best_score*100)}%)")
+                
+                # Visuals (Red Box)
+                box = face[0:4].astype(int)
+                cv2.rectangle(frame, (box[0], box[1]), (box[0]+box[2], box[1]+box[3]), (0, 0, 255), 2)
+                cv2.putText(frame, "Unknown", (box[0], box[1]-10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
 
-    # 4. SHOW
+    # 7. SHOW (Optional)
     try:
-        cv2.imshow("Emergency Feed", frame)
-        if cv2.waitKey(1) & 0xFF == ord('q'): break
+        cv2.imshow("Scanner Result", frame)
+        cv2.waitKey(2000) # Show result for 2 seconds before next loop
     except:
-        pass # Ignore errors if no monitor is connected
-
-    # Speed Control
-    if time.time() - start_time < 0.1: time.sleep(0.05)
-
-cv2.destroyAllWindows()
+        pass
